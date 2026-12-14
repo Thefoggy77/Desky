@@ -2,7 +2,7 @@
 
 # 🕰️ Desky
 
-**A smart clock AI assistant for the ESP32-C3**
+**A smart clock AI assistant for the ESP32**
 
 Chat with an AI through Telegram and push messages straight onto your ESPTimeCast clock.
 
