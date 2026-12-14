@@ -1,0 +1,107 @@
+diff --git a/main/CMakeLists.txt b/main/CMakeLists.txt
+index d19caea..f6d0597 100644
+--- a/main/CMakeLists.txt
++++ b/main/CMakeLists.txt
+@@ -15,6 +15,7 @@ idf_component_register(
+         "tools_gpio.c"
+         "tools_i2c.c"
+         "tools_dht.c"
++        "tools_timecast.c"
+         "tools_memory.c"
+         "tools_persona.c"
+         "tools_cron.c"
+diff --git a/main/builtin_tools.def b/main/builtin_tools.def
+index 35dfdef..5f6b75f 100644
+--- a/main/builtin_tools.def
++++ b/main/builtin_tools.def
+@@ -45,6 +45,12 @@ TOOL_ENTRY("dht_read",
+            "{\"type\":\"object\",\"properties\":{\"pin\":{\"type\":\"integer\"},\"model\":{\"type\":\"string\",\"enum\":[\"dht11\",\"dht22\"]},\"retries\":{\"type\":\"integer\"}},\"required\":[\"pin\",\"model\"]}",
+            tools_dht_read_handler)
+ 
++// ESPTimeCast display
++TOOL_ENTRY("display_message",
++           "Send to the user's ESPTimeCast clock. Text scrolls (short ASCII, empty clears). Commands: [TIMER 5M], [TIMER STOP], [ALARM SET 04:00] (optional days digits 0-6, 0=Sunday), [ALARM DISABLE], [ALARM STOP]. host: clock IP, get it from memory key u_clock_ip.",
++           "{\"type\":\"object\",\"properties\":{\"message\":{\"type\":\"string\"},\"host\":{\"type\":\"string\"}},\"required\":[\"message\"]}",
++           tools_timecast_message_handler)
++
+ // Memory
+ TOOL_ENTRY("memory_set",
+            "Store a user memory value.",
+diff --git a/main/tools_handlers.h b/main/tools_handlers.h
+index 46e9810..f4a4b9a 100644
+--- a/main/tools_handlers.h
++++ b/main/tools_handlers.h
+@@ -22,6 +22,8 @@ bool tools_i2c_read_handler(const cJSON *input, char *result, size_t result_len)
+ bool tools_i2c_write_read_handler(const cJSON *input, char *result, size_t result_len);
+ bool tools_dht_read_handler(const cJSON *input, char *result, size_t result_len);
+ 
++bool tools_timecast_message_handler(const cJSON *input, char *result, size_t result_len);
++
+ // Memory
+ bool tools_memory_set_handler(const cJSON *input, char *result, size_t result_len);
+ bool tools_memory_get_handler(const cJSON *input, char *result, size_t result_len);
+diff --git a/main/tools_timecast.c b/main/tools_timecast.c
+new file mode 100644
+index 0000000..f4ee372
+--- /dev/null
++++ b/main/tools_timecast.c
+@@ -0,0 +1,59 @@
++#include "tools_handlers.h"
++#include "esp_http_client.h"
++#include <stdio.h>
++#include <string.h>
++
++#define TIMECAST_DEFAULT_HOST "esptimecast.local"
++#define TIMECAST_MAX_MSG 120
++
++bool tools_timecast_message_handler(const cJSON *input, char *result, size_t result_len)
++{
++    const cJSON *msg = cJSON_GetObjectItem(input, "message");
++    if (!cJSON_IsString(msg) || strlen(msg->valuestring) > TIMECAST_MAX_MSG) {
++        snprintf(result, result_len, "Error: 'message' required (max %d chars)", TIMECAST_MAX_MSG);
++        return false;
++    }
++
++    const cJSON *host = cJSON_GetObjectItem(input, "host");
++    const char *h = TIMECAST_DEFAULT_HOST;
++    if (cJSON_IsString(host) && host->valuestring[0]) {
++        h = host->valuestring;
++        if (strlen(h) > 60 || strpbrk(h, "/:@?# ")) {
++            snprintf(result, result_len, "Error: 'host' must be a bare IP or hostname");
++            return false;
++        }
++    }
++    char url[96];
++    snprintf(url, sizeof(url), "http://%s/set_custom_message", h);
++
++    // Form-encode the message
++    char body[8 + 3 * TIMECAST_MAX_MSG + 1] = "message=";
++    size_t n = 8;
++    for (const unsigned char *p = (const unsigned char *)msg->valuestring; *p; p++) {
++        n += snprintf(body + n, sizeof(body) - n, "%%%02X", *p);
++    }
++
++    esp_http_client_config_t cfg = {
++        .url = url,
++        .method = HTTP_METHOD_POST,
++        .timeout_ms = 8000,
++    };
++    esp_http_client_handle_t client = esp_http_client_init(&cfg);
++    if (!client) {
++        snprintf(result, result_len, "Error: HTTP client init failed");
++        return false;
++    }
++    esp_http_client_set_header(client, "Content-Type", "application/x-www-form-urlencoded");
++    esp_http_client_set_post_field(client, body, (int)n);
++    esp_err_t err = esp_http_client_perform(client);
++    int status = esp_http_client_get_status_code(client);
++    esp_http_client_cleanup(client);
++
++    if (err != ESP_OK || status != 200) {
++        snprintf(result, result_len, "Error: display request failed (%s, HTTP %d)",
++                 esp_err_to_name(err), status);
++        return false;
++    }
++    snprintf(result, result_len, "Sent to display");
++    return true;
++}
