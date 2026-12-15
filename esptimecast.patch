@@ -1,58 +1,751 @@
+diff --git a/VERSION b/VERSION
+index fb2c076..9877d7f 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-2.13.0
++2.13.0-timecast1.3
 diff --git a/main/CMakeLists.txt b/main/CMakeLists.txt
-index d19caea..f6d0597 100644
+index d19caea..5e2f3f6 100644
 --- a/main/CMakeLists.txt
 +++ b/main/CMakeLists.txt
-@@ -15,6 +15,7 @@ idf_component_register(
-         "tools_gpio.c"
-         "tools_i2c.c"
-         "tools_dht.c"
+@@ -17,0 +18,4 @@ idf_component_register(
 +        "tools_timecast.c"
-         "tools_memory.c"
-         "tools_persona.c"
-         "tools_cron.c"
++        "tools_ota.c"
++        "tools_lookup.c"
++        "tools_weather.c"
+@@ -45,0 +50,2 @@ idf_component_register(
++        esp_https_ota
++        mbedtls
+diff --git a/main/agent.c b/main/agent.c
+index 8489777..cfc947b 100644
+--- a/main/agent.c
++++ b/main/agent.c
+@@ -561,0 +562,7 @@ static void process_message(const char *user_message, message_source_t source, i
++            if (source == MSG_SOURCE_TELEGRAM && reply_chat_id != 0) {
++                esp_err_t typing_err = telegram_send_typing(reply_chat_id);
++                if (typing_err != ESP_OK) {
++                    ESP_LOGW(TAG, "Failed to send Telegram typing action: %s",
++                             esp_err_to_name(typing_err));
++                }
++            }
 diff --git a/main/builtin_tools.def b/main/builtin_tools.def
-index 35dfdef..5f6b75f 100644
+index 35dfdef..333e678 100644
 --- a/main/builtin_tools.def
 +++ b/main/builtin_tools.def
-@@ -45,6 +45,12 @@ TOOL_ENTRY("dht_read",
-            "{\"type\":\"object\",\"properties\":{\"pin\":{\"type\":\"integer\"},\"model\":{\"type\":\"string\",\"enum\":[\"dht11\",\"dht22\"]},\"retries\":{\"type\":\"integer\"}},\"required\":[\"pin\",\"model\"]}",
-            tools_dht_read_handler)
- 
+@@ -47,0 +48,24 @@ TOOL_ENTRY("dht_read",
 +// ESPTimeCast display
 +TOOL_ENTRY("display_message",
 +           "Send to the user's ESPTimeCast clock. Text scrolls (short ASCII, empty clears). Commands: [TIMER 5M], [TIMER STOP], [ALARM SET 04:00] (optional days digits 0-6, 0=Sunday), [ALARM DISABLE], [ALARM STOP]. host: clock IP, get it from memory key u_clock_ip.",
 +           "{\"type\":\"object\",\"properties\":{\"message\":{\"type\":\"string\"},\"host\":{\"type\":\"string\"}},\"required\":[\"message\"]}",
 +           tools_timecast_message_handler)
++TOOL_ENTRY("read_clock",
++           "Read alarm and timer status from the ESPTimeCast clock. Use to confirm whether an alarm or timer is set. The clock must support GET /get_alarm and GET /status.",
++           "{\"type\":\"object\",\"properties\":{\"host\":{\"type\":\"string\"}}}",
++           tools_timecast_read_handler)
 +
- // Memory
- TOOL_ENTRY("memory_set",
-            "Store a user memory value.",
++// Firmware update
++TOOL_ENTRY("ota_update",
++           "Update to the latest newer Desky release or install a specific release version such as 1.2 to upgrade or downgrade. Only call when the user explicitly asks.",
++           "{\"type\":\"object\",\"properties\":{\"version\":{\"type\":\"string\",\"description\":\"Use latest or a version such as 1.2\"}},\"required\":[\"version\"]}",
++           tools_ota_update_handler)
++TOOL_ENTRY("web_search",
++           "Search current web results. Use freshness oneDay for today's news. Requires the LangSearch key configured by setup.",
++           "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"freshness\":{\"type\":\"string\",\"enum\":[\"noLimit\",\"oneDay\",\"oneWeek\",\"oneMonth\",\"oneYear\"]}},\"required\":[\"query\"]}",
++           tools_web_search_handler)
++TOOL_ENTRY("weather",
++           "Get current weather for a named place from Open-Meteo. Use for current weather conditions, not web_search. Requires a city or location; no API key is needed.",
++           "{\"type\":\"object\",\"properties\":{\"location\":{\"type\":\"string\"}},\"required\":[\"location\"]}",
++           tools_weather_handler)
++
+diff --git a/main/config.h b/main/config.h
+index 17eddb5..bc1d3d2 100644
+--- a/main/config.h
++++ b/main/config.h
+@@ -11 +11 @@
+-#define TOOL_RESULT_BUF_SIZE    512     // Tool execution result
++#define TOOL_RESULT_BUF_SIZE    1024    // Tool execution result
+@@ -68,0 +69 @@ typedef enum {
++#define TELEGRAM_TYPING_TIMEOUT_MS 3000 // Typing feedback is best-effort; do not stall replies
+@@ -81 +82 @@ typedef enum {
+-    "Be concise. Return plain text only, never markdown. " \
++    "Keep replies to one or two short sentences unless detail is requested. Return plain text only, never markdown. " \
+@@ -82,0 +84,4 @@ typedef enum {
++    "For scheduled news briefings, use web_search, then display only the first headline on the clock with display_message. " \
++    "For current weather, use weather with the location the user names; ask for a location if none is given. " \
++    "Only use ota_update when the user explicitly asks to update or roll back firmware. " \
++    "Use latest only for a newer release; use an explicit version for a requested rollback. " \
+diff --git a/main/memory_keys.c b/main/memory_keys.c
+index a7de4d8..58e84ea 100644
+--- a/main/memory_keys.c
++++ b/main/memory_keys.c
+@@ -21,0 +22 @@ bool memory_keys_is_sensitive(const char *key)
++        NVS_KEY_SEARCH_KEY,
+diff --git a/main/nvs_keys.h b/main/nvs_keys.h
+index cfe13d6..2e84a46 100644
+--- a/main/nvs_keys.h
++++ b/main/nvs_keys.h
+@@ -16,0 +17 @@
++#define NVS_KEY_SEARCH_KEY   "search_key"
+diff --git a/main/telegram.c b/main/telegram.c
+index 38e7d46..dd29ca3 100644
+--- a/main/telegram.c
++++ b/main/telegram.c
+@@ -309,0 +310,43 @@ esp_err_t telegram_send(const char *text)
++esp_err_t telegram_send_typing(int64_t chat_id)
++{
++    int64_t target_chat_id = resolve_target_chat_id(chat_id);
++    if (!telegram_is_configured() || target_chat_id == 0) {
++        return ESP_ERR_INVALID_STATE;
++    }
++
++    char url[256];
++    char body[64];
++    build_url(url, sizeof(url), "sendChatAction");
++    int body_len = snprintf(body, sizeof(body),
++                            "{\"chat_id\":%lld,\"action\":\"typing\"}",
++                            (long long)target_chat_id);
++    if (body_len <= 0 || (size_t)body_len >= sizeof(body)) {
++        return ESP_ERR_INVALID_SIZE;
++    }
++
++    if (!http_gate_acquire("telegram_typing",
++                           pdMS_TO_TICKS(TELEGRAM_TYPING_TIMEOUT_MS + 500))) {
++        return ESP_ERR_TIMEOUT;
++    }
++
++    esp_http_client_config_t config = {
++        .url = url,
++        .timeout_ms = TELEGRAM_TYPING_TIMEOUT_MS,
++        .crt_bundle_attach = esp_crt_bundle_attach,
++    };
++    esp_http_client_handle_t client = esp_http_client_init(&config);
++    if (!client) {
++        http_gate_release();
++        return ESP_FAIL;
++    }
++
++    esp_http_client_set_method(client, HTTP_METHOD_POST);
++    esp_http_client_set_header(client, "Content-Type", "application/json");
++    esp_http_client_set_post_field(client, body, body_len);
++    esp_err_t err = esp_http_client_perform(client);
++    int status = esp_http_client_get_status_code(client);
++    esp_http_client_cleanup(client);
++    http_gate_release();
++    return err == ESP_OK && status == 200 ? ESP_OK : (err != ESP_OK ? err : ESP_FAIL);
++}
++
+diff --git a/main/telegram.h b/main/telegram.h
+index 85b6ae1..178268d 100644
+--- a/main/telegram.h
++++ b/main/telegram.h
+@@ -7,0 +8 @@
++#include <stdint.h>
+@@ -21,0 +23,3 @@ esp_err_t telegram_send(const char *text);
++// Show the typing action for an authorized chat while the agent is working
++esp_err_t telegram_send_typing(int64_t chat_id);
++
 diff --git a/main/tools_handlers.h b/main/tools_handlers.h
-index 46e9810..f4a4b9a 100644
+index 46e9810..5e20e49 100644
 --- a/main/tools_handlers.h
 +++ b/main/tools_handlers.h
-@@ -22,6 +22,8 @@ bool tools_i2c_read_handler(const cJSON *input, char *result, size_t result_len)
- bool tools_i2c_write_read_handler(const cJSON *input, char *result, size_t result_len);
- bool tools_dht_read_handler(const cJSON *input, char *result, size_t result_len);
- 
+@@ -24,0 +25,6 @@ bool tools_dht_read_handler(const cJSON *input, char *result, size_t result_len)
 +bool tools_timecast_message_handler(const cJSON *input, char *result, size_t result_len);
++bool tools_timecast_read_handler(const cJSON *input, char *result, size_t result_len);
++bool tools_ota_update_handler(const cJSON *input, char *result, size_t result_len);
++bool tools_web_search_handler(const cJSON *input, char *result, size_t result_len);
++bool tools_weather_handler(const cJSON *input, char *result, size_t result_len);
 +
- // Memory
- bool tools_memory_set_handler(const cJSON *input, char *result, size_t result_len);
- bool tools_memory_get_handler(const cJSON *input, char *result, size_t result_len);
+diff --git a/main/tools_lookup.c b/main/tools_lookup.c
+new file mode 100644
+index 0000000..9a37d67
+--- /dev/null
++++ b/main/tools_lookup.c
+@@ -0,0 +1,199 @@
++#include "tools_handlers.h"
++#include "config.h"
++#include "http_gate.h"
++#include "memory.h"
++#include "nvs_keys.h"
++#include "esp_crt_bundle.h"
++#include "esp_http_client.h"
++#include "cJSON.h"
++#include <stdarg.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#define SEARCH_URL "https://api.langsearch.com/v1/web-search"
++#define SEARCH_KEY_SIZE 512
++#define SEARCH_RESPONSE_SIZE 2048
++#define SEARCH_QUERY_MAX 160
++
++typedef struct {
++    char body[SEARCH_RESPONSE_SIZE];
++    size_t length;
++    bool truncated;
++} search_response_t;
++
++static esp_err_t search_event_handler(esp_http_client_event_t *event)
++{
++    search_response_t *response = event->user_data;
++    if (event->event_id != HTTP_EVENT_ON_DATA || !response || event->data_len <= 0) {
++        return ESP_OK;
++    }
++
++    size_t available = sizeof(response->body) - response->length - 1;
++    size_t length = (size_t)event->data_len;
++    if (length > available) {
++        response->truncated = true;
++        length = available;
++    }
++    memcpy(response->body + response->length, event->data, length);
++    response->length += length;
++    response->body[response->length] = '\0';
++    return ESP_OK;
++}
++
++static void append_result(char *buffer, size_t buffer_size, size_t *used,
++                          const char *format, ...)
++{
++    if (*used >= buffer_size) {
++        return;
++    }
++    va_list args;
++    va_start(args, format);
++    int written = vsnprintf(buffer + *used, buffer_size - *used, format, args);
++    va_end(args);
++    if (written > 0) {
++        size_t remaining = buffer_size - *used;
++        *used += (size_t)written >= remaining ? remaining - 1 : (size_t)written;
++    }
++}
++
++static bool valid_freshness(const char *freshness)
++{
++    static const char *values[] = {"noLimit", "oneDay", "oneWeek", "oneMonth", "oneYear"};
++    for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++) {
++        if (strcmp(freshness, values[i]) == 0) {
++            return true;
++        }
++    }
++    return false;
++}
++
++bool tools_web_search_handler(const cJSON *input, char *result, size_t result_len)
++{
++    const cJSON *query_json = cJSON_GetObjectItem(input, "query");
++    const cJSON *freshness_json = cJSON_GetObjectItem(input, "freshness");
++    if (!cJSON_IsString(query_json) || query_json->valuestring[0] == '\0' ||
++        strlen(query_json->valuestring) > SEARCH_QUERY_MAX) {
++        snprintf(result, result_len, "Error: 'query' is required (max %d characters)",
++                 SEARCH_QUERY_MAX);
++        return false;
++    }
++
++    const char *freshness = cJSON_IsString(freshness_json) ? freshness_json->valuestring : "noLimit";
++    if (!valid_freshness(freshness)) {
++        snprintf(result, result_len, "Error: unsupported search freshness");
++        return false;
++    }
++
++    char api_key[SEARCH_KEY_SIZE] = {0};
++    if (!memory_get(NVS_KEY_SEARCH_KEY, api_key, sizeof(api_key)) || api_key[0] == '\0') {
++        snprintf(result, result_len, "Error: configure the LangSearch key with setup_zclaw.py");
++        return false;
++    }
++
++    cJSON *request = cJSON_CreateObject();
++    cJSON *contents = cJSON_CreateObject();
++    if (!request || !contents ||
++        !cJSON_AddStringToObject(request, "query", query_json->valuestring) ||
++        !cJSON_AddNumberToObject(request, "count", 3) ||
++        !cJSON_AddStringToObject(request, "freshness", freshness) ||
++        !cJSON_AddBoolToObject(contents, "text", false) ||
++        !cJSON_AddItemToObject(request, "contents", contents)) {
++        cJSON_Delete(request);
++        cJSON_Delete(contents);
++        memset(api_key, 0, sizeof(api_key));
++        snprintf(result, result_len, "Error: could not build search request");
++        return false;
++    }
++
++    char *body = cJSON_PrintUnformatted(request);
++    cJSON_Delete(request);
++    if (!body) {
++        memset(api_key, 0, sizeof(api_key));
++        snprintf(result, result_len, "Error: could not build search request");
++        return false;
++    }
++
++    if (!http_gate_acquire("web_search", pdMS_TO_TICKS(HTTP_TIMEOUT_MS + 1000))) {
++        free(body);
++        memset(api_key, 0, sizeof(api_key));
++        snprintf(result, result_len, "Error: another network request is active");
++        return false;
++    }
++
++    search_response_t response = {0};
++    esp_http_client_config_t config = {
++        .url = SEARCH_URL,
++        .event_handler = search_event_handler,
++        .user_data = &response,
++        .timeout_ms = HTTP_TIMEOUT_MS,
++        .crt_bundle_attach = esp_crt_bundle_attach,
++    };
++    esp_http_client_handle_t client = esp_http_client_init(&config);
++    if (!client) {
++        http_gate_release();
++        free(body);
++        memset(api_key, 0, sizeof(api_key));
++        snprintf(result, result_len, "Error: search HTTP client initialization failed");
++        return false;
++    }
++
++    char authorization[sizeof("Bearer ") + SEARCH_KEY_SIZE];
++    snprintf(authorization, sizeof(authorization), "Bearer %s", api_key);
++    esp_http_client_set_method(client, HTTP_METHOD_POST);
++    esp_http_client_set_header(client, "Content-Type", "application/json");
++    esp_http_client_set_header(client, "Authorization", authorization);
++    esp_http_client_set_post_field(client, body, strlen(body));
++    esp_err_t err = esp_http_client_perform(client);
++    int status = esp_http_client_get_status_code(client);
++    esp_http_client_cleanup(client);
++    http_gate_release();
++    free(body);
++    memset(api_key, 0, sizeof(api_key));
++    memset(authorization, 0, sizeof(authorization));
++
++    if (err != ESP_OK || status != 200 || response.truncated) {
++        snprintf(result, result_len, "Error: web search failed (%s, HTTP %d%s)",
++                 esp_err_to_name(err), status, response.truncated ? ", response too large" : "");
++        return false;
++    }
++
++    cJSON *root = cJSON_Parse(response.body);
++    const cJSON *data = root ? cJSON_GetObjectItem(root, "data") : NULL;
++    const cJSON *web_pages = data ? cJSON_GetObjectItem(data, "webPages") : NULL;
++    const cJSON *values = web_pages ? cJSON_GetObjectItem(web_pages, "value") : NULL;
++    if (!cJSON_IsArray(values)) {
++        cJSON_Delete(root);
++        snprintf(result, result_len, "Error: search returned an invalid response");
++        return false;
++    }
++
++    size_t used = 0;
++    const cJSON *item;
++    int count = 0;
++    cJSON_ArrayForEach(item, values) {
++        if (count == 3) {
++            break;
++        }
++        const cJSON *name = cJSON_GetObjectItem(item, "name");
++        const cJSON *url = cJSON_GetObjectItem(item, "url");
++        const cJSON *snippet = cJSON_GetObjectItem(item, "snippet");
++        const cJSON *date = cJSON_GetObjectItem(item, "datePublished");
++        if (!cJSON_IsString(name) || !cJSON_IsString(url)) {
++            continue;
++        }
++        append_result(result, result_len, &used, "%d. %s%s%s%s\n%s\n%s\n",
++                      count + 1, name->valuestring,
++                      cJSON_IsString(date) ? " (" : "",
++                      cJSON_IsString(date) ? date->valuestring : "",
++                      cJSON_IsString(date) ? ")" : "",
++                      cJSON_IsString(snippet) ? snippet->valuestring : "",
++                      url->valuestring);
++        count++;
++    }
++    if (count == 0) {
++        snprintf(result, result_len, "No web search results were found.");
++    }
++    cJSON_Delete(root);
++    return true;
++}
+diff --git a/main/tools_ota.c b/main/tools_ota.c
+new file mode 100644
+index 0000000..98b8016
+--- /dev/null
++++ b/main/tools_ota.c
+@@ -0,0 +1,259 @@
++#include "tools_handlers.h"
++#include "config.h"
++#include "http_gate.h"
++#include "esp_crt_bundle.h"
++#include "esp_https_ota.h"
++#include "esp_log.h"
++#include "esp_system.h"
++#include "ota.h"
++#include "telegram.h"
++#include "freertos/FreeRTOS.h"
++#include "freertos/task.h"
++#include <ctype.h>
++#include <stdio.h>
++#include <string.h>
++#include <strings.h>
++
++#define DESKY_OTA_PREFIX "https://github.com/Thefoggy77/Desky/releases/download/"
++#define DESKY_OTA_SUFFIX "/zclaw-timecast-c3-ota.bin"
++#define DESKY_OTA_LATEST_URL "https://github.com/Thefoggy77/Desky/releases/latest"
++#define DESKY_OTA_TIMEOUT_MS 120000
++#define DESKY_OTA_METADATA_TIMEOUT_MS 10000
++#define DESKY_OTA_VERSION_MAX_LEN 40
++
++static const char *TAG = "desky_ota";
++
++typedef struct {
++    char location[256];
++} latest_release_redirect_t;
++
++static esp_err_t metadata_event_handler(esp_http_client_event_t *event)
++{
++    latest_release_redirect_t *redirect = event->user_data;
++    if (event->event_id != HTTP_EVENT_ON_HEADER || !redirect ||
++        !event->header_key || !event->header_value ||
++        strcasecmp(event->header_key, "Location") != 0) {
++        return ESP_OK;
++    }
++
++    snprintf(redirect->location, sizeof(redirect->location), "%s", event->header_value);
++    return ESP_OK;
++}
++
++static bool parse_numeric_version(const char *version, uint32_t parts[3])
++{
++    if (version && version[0] == 'v') {
++        version++;
++    }
++    if (!version || !isdigit((unsigned char)version[0])) {
++        return false;
++    }
++
++    const char *p = version;
++    for (size_t part = 0; part < 3; part++) {
++        if (!isdigit((unsigned char)*p)) {
++            return false;
++        }
++        uint32_t value = 0;
++        while (isdigit((unsigned char)*p)) {
++            uint32_t digit = (uint32_t)(*p - '0');
++            if (value > (UINT32_MAX - digit) / 10) {
++                return false;
++            }
++            value = value * 10 + digit;
++            p++;
++        }
++        parts[part] = value;
++        if (*p == '\0') {
++            for (size_t rest = part + 1; rest < 3; rest++) {
++                parts[rest] = 0;
++            }
++            return true;
++        }
++        if (*p != '.' || part == 2) {
++            return false;
++        }
++        p++;
++    }
++    return false;
++}
++
++static bool is_valid_release_tag(const char *tag)
++{
++    if (!tag || tag[0] != 'v' || !isdigit((unsigned char)tag[1]) ||
++        strlen(tag) > DESKY_OTA_VERSION_MAX_LEN) {
++        return false;
++    }
++    for (const char *p = tag + 1; *p; p++) {
++        if (!isalnum((unsigned char)*p) && *p != '.' && *p != '_' && *p != '-') {
++            return false;
++        }
++    }
++    return true;
++}
++
++static bool fetch_latest_release_tag(char *tag, size_t tag_len,
++                                     char *result, size_t result_len)
++{
++    if (!http_gate_acquire("desky_ota_metadata",
++                           pdMS_TO_TICKS(DESKY_OTA_METADATA_TIMEOUT_MS + 1000))) {
++        snprintf(result, result_len, "Error: timed out checking the latest release");
++        return false;
++    }
++
++    latest_release_redirect_t redirect = {0};
++    esp_http_client_config_t config = {
++        .url = DESKY_OTA_LATEST_URL,
++        .event_handler = metadata_event_handler,
++        .user_data = &redirect,
++        .timeout_ms = DESKY_OTA_METADATA_TIMEOUT_MS,
++        .crt_bundle_attach = esp_crt_bundle_attach,
++        .disable_auto_redirect = true,
++    };
++    esp_http_client_handle_t client = esp_http_client_init(&config);
++    if (!client) {
++        http_gate_release();
++        snprintf(result, result_len, "Error: could not initialize release check");
++        return false;
++    }
++
++    esp_http_client_set_method(client, HTTP_METHOD_HEAD);
++    esp_err_t err = esp_http_client_perform(client);
++    int status = esp_http_client_get_status_code(client);
++    esp_http_client_cleanup(client);
++    http_gate_release();
++    if (err != ESP_OK || status != 302) {
++        snprintf(result, result_len, "Error: latest release lookup failed (%s, HTTP %d)",
++                 esp_err_to_name(err), status);
++        return false;
++    }
++
++    static const char tag_prefix[] =
++        "https://github.com/Thefoggy77/Desky/releases/tag/";
++    const size_t tag_prefix_len = sizeof(tag_prefix) - 1;
++    const char *resolved_tag = redirect.location;
++    bool valid = strncmp(resolved_tag, tag_prefix, tag_prefix_len) == 0;
++    size_t resolved_tag_len = 0;
++    if (valid) {
++        resolved_tag += tag_prefix_len;
++        resolved_tag_len = strlen(resolved_tag);
++        valid = is_valid_release_tag(resolved_tag) &&
++                resolved_tag_len < tag_len;
++    }
++    if (!valid) {
++        snprintf(result, result_len, "Error: latest release has an invalid version tag");
++        return false;
++    }
++    memcpy(tag, resolved_tag, resolved_tag_len + 1);
++    return true;
++}
++
++static bool build_release_url(const char *version, char *url, size_t url_len,
++                              char *tag, size_t tag_len)
++{
++    if (!version || !url || !tag || tag_len == 0) {
++        return false;
++    }
++    const char *version_number = version[0] == 'v' ? version + 1 : version;
++    if (strlen(version_number) == 0 || strlen(version_number) > DESKY_OTA_VERSION_MAX_LEN - 1 ||
++        !isdigit((unsigned char)version_number[0])) {
++        return false;
++    }
++    for (const char *p = version_number; *p; p++) {
++        if (!isalnum((unsigned char)*p) && *p != '.' && *p != '_' && *p != '-') {
++            return false;
++        }
++    }
++    int tag_written = snprintf(tag, tag_len, "v%s", version_number);
++    if (tag_written <= 0 || (size_t)tag_written >= tag_len || !is_valid_release_tag(tag)) {
++        return false;
++    }
++
++    int written = snprintf(url, url_len, "%s%s%s", DESKY_OTA_PREFIX, tag, DESKY_OTA_SUFFIX);
++    return written > 0 && (size_t)written < url_len;
++}
++
++bool tools_ota_update_handler(const cJSON *input, char *result, size_t result_len)
++{
++    const cJSON *version_json = cJSON_GetObjectItem(input, "version");
++    char url[256];
++    char tag[DESKY_OTA_VERSION_MAX_LEN + 1];
++    if (!cJSON_IsString(version_json)) {
++        snprintf(result, result_len,
++                 "Error: use 'latest' or a Desky release version such as '1.2'");
++        return false;
++    }
++    if (strcmp(version_json->valuestring, "latest") == 0) {
++        if (!fetch_latest_release_tag(tag, sizeof(tag), result, result_len)) {
++            return false;
++        }
++        uint32_t requested_parts[3] = {0};
++        uint32_t current_parts[3] = {0};
++        const char *current_version = strstr(ota_get_version(), "timecast");
++        current_version = current_version ? current_version + strlen("timecast") : NULL;
++        if (!parse_numeric_version(tag, requested_parts) ||
++            !parse_numeric_version(current_version, current_parts)) {
++            snprintf(result, result_len,
++                     "Error: cannot compare release versions safely; specify a version");
++            return false;
++        }
++        int comparison = 0;
++        for (size_t i = 0; i < 3; i++) {
++            if (requested_parts[i] != current_parts[i]) {
++                comparison = requested_parts[i] > current_parts[i] ? 1 : -1;
++                break;
++            }
++        }
++        if (comparison <= 0) {
++            snprintf(result, result_len,
++                     "Latest release %s is not newer than installed version; specify a version to roll back",
++                     tag);
++            return false;
++        }
++        int written = snprintf(url, sizeof(url), "%s%s%s",
++                               DESKY_OTA_PREFIX, tag, DESKY_OTA_SUFFIX);
++        if (written <= 0 || (size_t)written >= sizeof(url)) {
++            snprintf(result, result_len, "Error: release URL is too long");
++            return false;
++        }
++    } else if (!build_release_url(version_json->valuestring, url, sizeof(url),
++                                  tag, sizeof(tag))) {
++        snprintf(result, result_len,
++                 "Error: use 'latest' or a Desky release version such as '1.2'");
++        return false;
++    }
++
++    if (!http_gate_acquire("desky_ota", pdMS_TO_TICKS(DESKY_OTA_TIMEOUT_MS))) {
++        snprintf(result, result_len, "Error: another network request is active");
++        return false;
++    }
++
++    esp_http_client_config_t http_config = {
++        .url = url,
++        .timeout_ms = DESKY_OTA_TIMEOUT_MS,
++        .crt_bundle_attach = esp_crt_bundle_attach,
++        .keep_alive_enable = true,
++    };
++    esp_https_ota_config_t ota_config = {
++        .http_config = &http_config,
++    };
++    esp_err_t err = esp_https_ota(&ota_config);
++    http_gate_release();
++    if (err != ESP_OK) {
++        ESP_LOGE(TAG, "OTA failed: %s", esp_err_to_name(err));
++        snprintf(result, result_len, "Error: firmware update failed (%s)", esp_err_to_name(err));
++        return false;
++    }
++
++    snprintf(result, result_len, "Firmware updated successfully; restarting now.");
++    ESP_LOGI(TAG, "OTA image installed; restarting");
++    if (telegram_is_configured()) {
++        esp_err_t notify_err = telegram_send("Firmware update installed. Restarting now.");
++        if (notify_err != ESP_OK) {
++            ESP_LOGW(TAG, "Could not send OTA restart notice: %s", esp_err_to_name(notify_err));
++        }
++    }
++    vTaskDelay(pdMS_TO_TICKS(1000));
++    esp_restart();
++    return true;
++}
 diff --git a/main/tools_timecast.c b/main/tools_timecast.c
 new file mode 100644
-index 0000000..f4ee372
+index 0000000..12d5a47
 --- /dev/null
 +++ b/main/tools_timecast.c
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,254 @@
 +#include "tools_handlers.h"
++#include "memory.h"
 +#include "esp_http_client.h"
++#include "cJSON.h"
++#include <stdarg.h>
 +#include <stdio.h>
 +#include <string.h>
 +
 +#define TIMECAST_DEFAULT_HOST "esptimecast.local"
 +#define TIMECAST_MAX_MSG 120
++#define TIMECAST_MAX_HOST 60
++#define TIMECAST_RESPONSE_SIZE 4096
++
++typedef struct {
++    char body[TIMECAST_RESPONSE_SIZE];
++    size_t length;
++    bool truncated;
++} timecast_response_t;
++
++static bool timecast_resolve_host(const cJSON *input, char *host, size_t host_size)
++{
++    const cJSON *host_json = cJSON_GetObjectItem(input, "host");
++    if (cJSON_IsString(host_json) && host_json->valuestring[0] != '\0') {
++        if (strlen(host_json->valuestring) > TIMECAST_MAX_HOST) {
++            return false;
++        }
++        snprintf(host, host_size, "%s", host_json->valuestring);
++    } else {
++        char stored_host[512] = {0};
++        if (memory_get("u_clock_ip", stored_host, sizeof(stored_host))) {
++            size_t stored_len = strlen(stored_host);
++            if (stored_len > TIMECAST_MAX_HOST || stored_len >= host_size) {
++                return false;
++            }
++            memcpy(host, stored_host, stored_len + 1);
++        } else {
++            snprintf(host, host_size, "%s", TIMECAST_DEFAULT_HOST);
++        }
++    }
++
++    size_t len = strlen(host);
++    return len > 0 && len <= TIMECAST_MAX_HOST &&
++           strpbrk(host, "/:@?# \t\r\n") == NULL;
++}
++
++static esp_err_t timecast_response_handler(esp_http_client_event_t *event)
++{
++    timecast_response_t *response = event->user_data;
++    if (event->event_id != HTTP_EVENT_ON_DATA || !response || event->data_len <= 0) {
++        return ESP_OK;
++    }
++
++    size_t available = sizeof(response->body) - response->length - 1;
++    size_t length = (size_t)event->data_len;
++    if (length > available) {
++        response->truncated = true;
++        length = available;
++    }
++    memcpy(response->body + response->length, event->data, length);
++    response->length += length;
++    response->body[response->length] = '\0';
++    return ESP_OK;
++}
++
++static cJSON *timecast_get_json(const char *host, const char *path,
++                                char *result, size_t result_len)
++{
++    char url[128];
++    snprintf(url, sizeof(url), "http://%s%s", host, path);
++    timecast_response_t response = {0};
++    esp_http_client_config_t config = {
++        .url = url,
++        .method = HTTP_METHOD_GET,
++        .event_handler = timecast_response_handler,
++        .user_data = &response,
++        .timeout_ms = 8000,
++    };
++    esp_http_client_handle_t client = esp_http_client_init(&config);
++    if (!client) {
++        snprintf(result, result_len, "Error: HTTP client init failed");
++        return NULL;
++    }
++
++    esp_err_t err = esp_http_client_perform(client);
++    int status = esp_http_client_get_status_code(client);
++    esp_http_client_cleanup(client);
++    if (err != ESP_OK || status != 200 || response.truncated) {
++        snprintf(result, result_len, "Error: clock status request failed (%s, HTTP %d%s)",
++                 esp_err_to_name(err), status, response.truncated ? ", response too large" : "");
++        return NULL;
++    }
++
++    cJSON *root = cJSON_Parse(response.body);
++    if (!root) {
++        snprintf(result, result_len, "Error: clock returned invalid status JSON");
++    }
++    return root;
++}
++
++static void timecast_append(char *buffer, size_t buffer_size, size_t *used,
++                            const char *format, ...)
++{
++    if (*used >= buffer_size) {
++        return;
++    }
++    va_list args;
++    va_start(args, format);
++    int written = vsnprintf(buffer + *used, buffer_size - *used, format, args);
++    va_end(args);
++    if (written > 0) {
++        size_t remaining = buffer_size - *used;
++        *used += (size_t)written >= remaining ? remaining - 1 : (size_t)written;
++    }
++}
 +
 +bool tools_timecast_message_handler(const cJSON *input, char *result, size_t result_len)
 +{
@@ -62,37 +755,32 @@ index 0000000..f4ee372
 +        return false;
 +    }
 +
-+    const cJSON *host = cJSON_GetObjectItem(input, "host");
-+    const char *h = TIMECAST_DEFAULT_HOST;
-+    if (cJSON_IsString(host) && host->valuestring[0]) {
-+        h = host->valuestring;
-+        if (strlen(h) > 60 || strpbrk(h, "/:@?# ")) {
-+            snprintf(result, result_len, "Error: 'host' must be a bare IP or hostname");
-+            return false;
-+        }
++    char host[TIMECAST_MAX_HOST + 1];
++    if (!timecast_resolve_host(input, host, sizeof(host))) {
++        snprintf(result, result_len, "Error: 'host' must be a bare IP or hostname");
++        return false;
 +    }
 +    char url[96];
-+    snprintf(url, sizeof(url), "http://%s/set_custom_message", h);
++    snprintf(url, sizeof(url), "http://%s/set_custom_message", host);
 +
-+    // Form-encode the message
 +    char body[8 + 3 * TIMECAST_MAX_MSG + 1] = "message=";
-+    size_t n = 8;
++    size_t body_len = 8;
 +    for (const unsigned char *p = (const unsigned char *)msg->valuestring; *p; p++) {
-+        n += snprintf(body + n, sizeof(body) - n, "%%%02X", *p);
++        body_len += (size_t)snprintf(body + body_len, sizeof(body) - body_len, "%%%02X", *p);
 +    }
 +
-+    esp_http_client_config_t cfg = {
++    esp_http_client_config_t config = {
 +        .url = url,
 +        .method = HTTP_METHOD_POST,
 +        .timeout_ms = 8000,
 +    };
-+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
++    esp_http_client_handle_t client = esp_http_client_init(&config);
 +    if (!client) {
 +        snprintf(result, result_len, "Error: HTTP client init failed");
 +        return false;
 +    }
 +    esp_http_client_set_header(client, "Content-Type", "application/x-www-form-urlencoded");
-+    esp_http_client_set_post_field(client, body, (int)n);
++    esp_http_client_set_post_field(client, body, (int)body_len);
 +    esp_err_t err = esp_http_client_perform(client);
 +    int status = esp_http_client_get_status_code(client);
 +    esp_http_client_cleanup(client);
@@ -103,5 +791,334 @@ index 0000000..f4ee372
 +        return false;
 +    }
 +    snprintf(result, result_len, "Sent to display");
++    return true;
++}
++
++bool tools_timecast_read_handler(const cJSON *input, char *result, size_t result_len)
++{
++    char host[TIMECAST_MAX_HOST + 1];
++    if (!timecast_resolve_host(input, host, sizeof(host))) {
++        snprintf(result, result_len, "Error: 'host' must be a bare IP or hostname");
++        return false;
++    }
++
++    cJSON *root = timecast_get_json(host, "/get_alarm", result, result_len);
++    if (!root) {
++        return false;
++    }
++    const cJSON *alarms = cJSON_GetObjectItem(root, "alarms");
++    if (!cJSON_IsArray(alarms)) {
++        cJSON_Delete(root);
++        snprintf(result, result_len, "Error: clock returned an invalid alarm status");
++        return false;
++    }
++
++    size_t used = 0;
++    bool any_enabled = false;
++    if (cJSON_IsTrue(cJSON_GetObjectItem(root, "ringing"))) {
++        timecast_append(result, result_len, &used, "An alarm is ringing. ");
++    }
++
++    static const char *day_names[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
++    const cJSON *alarm;
++    int index = 0;
++    cJSON_ArrayForEach(alarm, alarms) {
++        index++;
++        if (!cJSON_IsTrue(cJSON_GetObjectItem(alarm, "enabled"))) {
++            continue;
++        }
++        const cJSON *hour = cJSON_GetObjectItem(alarm, "hour");
++        const cJSON *minute = cJSON_GetObjectItem(alarm, "minute");
++        if (!cJSON_IsNumber(hour) || !cJSON_IsNumber(minute) ||
++            hour->valueint < 0 || hour->valueint > 23 ||
++            minute->valueint < 0 || minute->valueint > 59) {
++            continue;
++        }
++
++        const cJSON *days = cJSON_GetObjectItem(alarm, "days");
++        char day_list[48] = {0};
++        size_t day_used = 0;
++        for (int day = 0; day < 7 && cJSON_IsArray(days); day++) {
++            if (cJSON_IsTrue(cJSON_GetArrayItem(days, day))) {
++                day_used += (size_t)snprintf(day_list + day_used, sizeof(day_list) - day_used,
++                                             "%s%s", day_used ? ", " : "", day_names[day]);
++            }
++        }
++        timecast_append(result, result_len, &used,
++                        "%sAlarm %d is enabled at %02d:%02d%s%s.",
++                        used ? " " : "", index, hour->valueint, minute->valueint,
++                        day_used ? " on " : "", day_used ? day_list : "");
++        any_enabled = true;
++    }
++    if (!any_enabled && used == 0) {
++        timecast_append(result, result_len, &used, "No alarms are enabled. ");
++    } else if (any_enabled) {
++        timecast_append(result, result_len, &used, " ");
++    }
++    cJSON_Delete(root);
++
++    root = timecast_get_json(host, "/status", result, result_len);
++    if (!root) {
++        return false;
++    }
++    const cJSON *countdown = cJSON_GetObjectItem(root, "countdown");
++    if (!cJSON_IsObject(countdown)) {
++        cJSON_Delete(root);
++        snprintf(result, result_len, "Error: clock returned no timer status");
++        return false;
++    }
++
++    const cJSON *remaining = cJSON_GetObjectItem(countdown, "remaining");
++    const cJSON *label = cJSON_GetObjectItem(countdown, "label");
++    if (cJSON_IsTrue(cJSON_GetObjectItem(countdown, "enabled")) &&
++        cJSON_IsNumber(remaining) && remaining->valueint >= 0) {
++        if (cJSON_IsString(label) && label->valuestring[0]) {
++            timecast_append(result, result_len, &used,
++                            "Timer is active (%s) with %d seconds remaining.",
++                            label->valuestring, remaining->valueint);
++        } else {
++            timecast_append(result, result_len, &used,
++                            "Timer is active with %d seconds remaining.", remaining->valueint);
++        }
++    } else {
++        timecast_append(result, result_len, &used, "No active timer.");
++    }
++    cJSON_Delete(root);
++    return true;
++}
+diff --git a/main/tools_weather.c b/main/tools_weather.c
+new file mode 100644
+index 0000000..844e081
+--- /dev/null
++++ b/main/tools_weather.c
+@@ -0,0 +1,230 @@
++#include "tools_handlers.h"
++#include "config.h"
++#include "http_gate.h"
++#include "esp_crt_bundle.h"
++#include "esp_http_client.h"
++#include "cJSON.h"
++#include <ctype.h>
++#include <math.h>
++#include <stdio.h>
++#include <string.h>
++
++#define WEATHER_LOCATION_MAX 64
++#define WEATHER_RESPONSE_SIZE 1024
++#define WEATHER_TIMEOUT_MS 10000
++
++typedef struct {
++    char body[WEATHER_RESPONSE_SIZE];
++    size_t length;
++    bool truncated;
++} weather_response_t;
++
++static esp_err_t weather_event_handler(esp_http_client_event_t *event)
++{
++    weather_response_t *response = event->user_data;
++    if (event->event_id != HTTP_EVENT_ON_DATA || !response || event->data_len <= 0) {
++        return ESP_OK;
++    }
++
++    size_t available = sizeof(response->body) - response->length - 1;
++    size_t length = (size_t)event->data_len;
++    if (length > available) {
++        response->truncated = true;
++        length = available;
++    }
++    memcpy(response->body + response->length, event->data, length);
++    response->length += length;
++    response->body[response->length] = '\0';
++    return ESP_OK;
++}
++
++static bool weather_fetch(const char *url, weather_response_t *response,
++                          char *result, size_t result_len)
++{
++    if (!http_gate_acquire("weather", pdMS_TO_TICKS(WEATHER_TIMEOUT_MS + 1000))) {
++        snprintf(result, result_len, "Error: another network request is active");
++        return false;
++    }
++
++    esp_http_client_config_t config = {
++        .url = url,
++        .event_handler = weather_event_handler,
++        .user_data = response,
++        .timeout_ms = WEATHER_TIMEOUT_MS,
++        .crt_bundle_attach = esp_crt_bundle_attach,
++    };
++    esp_http_client_handle_t client = esp_http_client_init(&config);
++    if (!client) {
++        http_gate_release();
++        snprintf(result, result_len, "Error: weather HTTP client initialization failed");
++        return false;
++    }
++
++    esp_err_t err = esp_http_client_perform(client);
++    int status = esp_http_client_get_status_code(client);
++    esp_http_client_cleanup(client);
++    http_gate_release();
++    if (err != ESP_OK || status != 200 || response->truncated) {
++        snprintf(result, result_len, "Error: weather request failed (%s, HTTP %d%s)",
++                 esp_err_to_name(err), status,
++                 response->truncated ? ", response too large" : "");
++        return false;
++    }
++    return true;
++}
++
++static bool encode_location(const char *location, char *encoded, size_t encoded_size)
++{
++    static const char hex[] = "0123456789ABCDEF";
++    size_t used = 0;
++    for (const unsigned char *p = (const unsigned char *)location; *p; p++) {
++        if (isalnum(*p) || *p == '-' || *p == '_' || *p == '.' || *p == '~') {
++            if (used + 1 >= encoded_size) {
++                return false;
++            }
++            encoded[used++] = (char)*p;
++        } else {
++            if (used + 3 >= encoded_size) {
++                return false;
++            }
++            encoded[used++] = '%';
++            encoded[used++] = hex[*p >> 4];
++            encoded[used++] = hex[*p & 0x0F];
++        }
++    }
++    encoded[used] = '\0';
++    return used > 0;
++}
++
++static const char *weather_description(int code)
++{
++    switch (code) {
++    case 0: return "clear";
++    case 1: return "mostly clear";
++    case 2: return "partly cloudy";
++    case 3: return "overcast";
++    case 45:
++    case 48: return "fog";
++    case 51:
++    case 53:
++    case 55: return "drizzle";
++    case 56:
++    case 57: return "freezing drizzle";
++    case 61:
++    case 63:
++    case 65: return "rain";
++    case 66:
++    case 67: return "freezing rain";
++    case 71:
++    case 73:
++    case 75: return "snow";
++    case 77: return "snow grains";
++    case 80:
++    case 81:
++    case 82: return "rain showers";
++    case 85:
++    case 86: return "snow showers";
++    case 95: return "thunderstorm";
++    case 96:
++    case 99: return "thunderstorm with hail";
++    default: return "conditions unavailable";
++    }
++}
++
++bool tools_weather_handler(const cJSON *input, char *result, size_t result_len)
++{
++    const cJSON *location_json = cJSON_GetObjectItem(input, "location");
++    if (!cJSON_IsString(location_json) || location_json->valuestring[0] == '\0' ||
++        strlen(location_json->valuestring) > WEATHER_LOCATION_MAX) {
++        snprintf(result, result_len, "Error: provide a location (max %d characters)",
++                 WEATHER_LOCATION_MAX);
++        return false;
++    }
++
++    char encoded_location[WEATHER_LOCATION_MAX * 3 + 1];
++    char geocode_url[320];
++    if (!encode_location(location_json->valuestring,
++                         encoded_location, sizeof(encoded_location))) {
++        snprintf(result, result_len, "Error: invalid weather location");
++        return false;
++    }
++    snprintf(geocode_url, sizeof(geocode_url),
++             "https://geocoding-api.open-meteo.com/v1/search?name=%s&count=1&language=en&format=json",
++             encoded_location);
++
++    weather_response_t response = {0};
++    if (!weather_fetch(geocode_url, &response, result, result_len)) {
++        return false;
++    }
++
++    cJSON *geocode = cJSON_Parse(response.body);
++    if (!geocode) {
++        snprintf(result, result_len, "Error: weather provider returned invalid location data");
++        return false;
++    }
++    const cJSON *places = cJSON_GetObjectItem(geocode, "results");
++    const cJSON *place = cJSON_IsArray(places) ? cJSON_GetArrayItem(places, 0) : NULL;
++    const cJSON *latitude = place ? cJSON_GetObjectItem(place, "latitude") : NULL;
++    const cJSON *longitude = place ? cJSON_GetObjectItem(place, "longitude") : NULL;
++    const cJSON *name = place ? cJSON_GetObjectItem(place, "name") : NULL;
++    const cJSON *country = place ? cJSON_GetObjectItem(place, "country") : NULL;
++    if (!cJSON_IsNumber(latitude) || !cJSON_IsNumber(longitude) ||
++        !cJSON_IsString(name) || !isfinite(latitude->valuedouble) ||
++        !isfinite(longitude->valuedouble) || latitude->valuedouble < -90.0 ||
++        latitude->valuedouble > 90.0 || longitude->valuedouble < -180.0 ||
++        longitude->valuedouble > 180.0) {
++        cJSON_Delete(geocode);
++        snprintf(result, result_len, "Error: weather location was not found");
++        return false;
++    }
++
++    char place_name[128];
++    snprintf(place_name, sizeof(place_name), "%s%s%s", name->valuestring,
++             cJSON_IsString(country) ? ", " : "",
++             cJSON_IsString(country) ? country->valuestring : "");
++    double lat = latitude->valuedouble;
++    double lon = longitude->valuedouble;
++    cJSON_Delete(geocode);
++
++    char forecast_url[384];
++    snprintf(forecast_url, sizeof(forecast_url),
++             "https://api.open-meteo.com/v1/forecast?latitude=%.5f&longitude=%.5f"
++             "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,"
++             "precipitation,weather_code,wind_speed_10m&temperature_unit=celsius"
++             "&wind_speed_unit=kmh&precipitation_unit=mm&timezone=auto",
++             lat, lon);
++    memset(&response, 0, sizeof(response));
++    if (!weather_fetch(forecast_url, &response, result, result_len)) {
++        return false;
++    }
++
++    cJSON *forecast = cJSON_Parse(response.body);
++    const cJSON *current = forecast ? cJSON_GetObjectItem(forecast, "current") : NULL;
++    const cJSON *temperature = current ? cJSON_GetObjectItem(current, "temperature_2m") : NULL;
++    const cJSON *apparent = current ? cJSON_GetObjectItem(current, "apparent_temperature") : NULL;
++    const cJSON *humidity = current ? cJSON_GetObjectItem(current, "relative_humidity_2m") : NULL;
++    const cJSON *wind = current ? cJSON_GetObjectItem(current, "wind_speed_10m") : NULL;
++    const cJSON *precipitation = current ? cJSON_GetObjectItem(current, "precipitation") : NULL;
++    const cJSON *code = current ? cJSON_GetObjectItem(current, "weather_code") : NULL;
++    const cJSON *is_day = current ? cJSON_GetObjectItem(current, "is_day") : NULL;
++    if (!cJSON_IsNumber(temperature) || !cJSON_IsNumber(apparent) ||
++        !cJSON_IsNumber(humidity) || !cJSON_IsNumber(wind) ||
++        !cJSON_IsNumber(precipitation) || !cJSON_IsNumber(code) ||
++        !cJSON_IsNumber(is_day) || !isfinite(temperature->valuedouble) ||
++        !isfinite(apparent->valuedouble) || !isfinite(humidity->valuedouble) ||
++        !isfinite(wind->valuedouble) || !isfinite(precipitation->valuedouble) ||
++        !isfinite(code->valuedouble) || !isfinite(is_day->valuedouble)) {
++        cJSON_Delete(forecast);
++        snprintf(result, result_len, "Error: weather provider returned incomplete conditions");
++        return false;
++    }
++
++    snprintf(result, result_len,
++             "Current weather in %s: %.1f C, feels like %.1f C, %s, humidity %.0f%%, "
++             "wind %.0f km/h, precipitation %.1f mm.",
++             place_name, temperature->valuedouble, apparent->valuedouble,
++             weather_description(code->valueint), humidity->valuedouble,
++             wind->valuedouble, precipitation->valuedouble);
++    cJSON_Delete(forecast);
 +    return true;
 +}
