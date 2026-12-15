@@ -1,20 +1,21 @@
 diff --git a/VERSION b/VERSION
-index fb2c076..9877d7f 100644
+index fb2c076..f0b150e 100644
 --- a/VERSION
 +++ b/VERSION
 @@ -1 +1 @@
 -2.13.0
-+2.13.0-timecast1.3
++2.13.0-timecast1.4
 diff --git a/main/CMakeLists.txt b/main/CMakeLists.txt
-index d19caea..5e2f3f6 100644
+index d19caea..7f7a76b 100644
 --- a/main/CMakeLists.txt
 +++ b/main/CMakeLists.txt
-@@ -17,0 +18,4 @@ idf_component_register(
+@@ -17,0 +18,5 @@ idf_component_register(
 +        "tools_timecast.c"
 +        "tools_ota.c"
 +        "tools_lookup.c"
 +        "tools_weather.c"
-@@ -45,0 +50,2 @@ idf_component_register(
++        "tools_traffic.c"
+@@ -45,0 +51,2 @@ idf_component_register(
 +        esp_https_ota
 +        mbedtls
 diff --git a/main/agent.c b/main/agent.c
@@ -30,10 +31,10 @@ index 8489777..cfc947b 100644
 +                }
 +            }
 diff --git a/main/builtin_tools.def b/main/builtin_tools.def
-index 35dfdef..333e678 100644
+index 35dfdef..123afdc 100644
 --- a/main/builtin_tools.def
 +++ b/main/builtin_tools.def
-@@ -47,0 +48,24 @@ TOOL_ENTRY("dht_read",
+@@ -47,0 +48,28 @@ TOOL_ENTRY("dht_read",
 +// ESPTimeCast display
 +TOOL_ENTRY("display_message",
 +           "Send to the user's ESPTimeCast clock. Text scrolls (short ASCII, empty clears). Commands: [TIMER 5M], [TIMER STOP], [ALARM SET 04:00] (optional days digits 0-6, 0=Sunday), [ALARM DISABLE], [ALARM STOP]. host: clock IP, get it from memory key u_clock_ip.",
@@ -57,9 +58,13 @@ index 35dfdef..333e678 100644
 +           "Get current weather for a named place from Open-Meteo. Use for current weather conditions, not web_search. Requires a city or location; no API key is needed.",
 +           "{\"type\":\"object\",\"properties\":{\"location\":{\"type\":\"string\"}},\"required\":[\"location\"]}",
 +           tools_weather_handler)
++TOOL_ENTRY("traffic_route",
++           "Get a Google Maps traffic-aware driving estimate between two places. Requires a Routes API key for an ETA in chat; otherwise returns a Maps link.",
++           "{\"type\":\"object\",\"properties\":{\"origin\":{\"type\":\"string\"},\"destination\":{\"type\":\"string\"}},\"required\":[\"origin\",\"destination\"]}",
++           tools_traffic_route_handler)
 +
 diff --git a/main/config.h b/main/config.h
-index 17eddb5..bc1d3d2 100644
+index 17eddb5..7243a42 100644
 --- a/main/config.h
 +++ b/main/config.h
 @@ -11 +11 @@
@@ -70,23 +75,26 @@ index 17eddb5..bc1d3d2 100644
 @@ -81 +82 @@ typedef enum {
 -    "Be concise. Return plain text only, never markdown. " \
 +    "Keep replies to one or two short sentences unless detail is requested. Return plain text only, never markdown. " \
-@@ -82,0 +84,4 @@ typedef enum {
+@@ -82,0 +84,5 @@ typedef enum {
 +    "For scheduled news briefings, use web_search, then display only the first headline on the clock with display_message. " \
 +    "For current weather, use weather with the location the user names; ask for a location if none is given. " \
++    "For driving time with traffic, use traffic_route when origin and destination are known; ask for either if missing, and never invent an ETA. " \
 +    "Only use ota_update when the user explicitly asks to update or roll back firmware. " \
 +    "Use latest only for a newer release; use an explicit version for a requested rollback. " \
 diff --git a/main/memory_keys.c b/main/memory_keys.c
-index a7de4d8..58e84ea 100644
+index a7de4d8..55b110c 100644
 --- a/main/memory_keys.c
 +++ b/main/memory_keys.c
-@@ -21,0 +22 @@ bool memory_keys_is_sensitive(const char *key)
+@@ -21,0 +22,2 @@ bool memory_keys_is_sensitive(const char *key)
 +        NVS_KEY_SEARCH_KEY,
++        NVS_KEY_MAPS_API_KEY,
 diff --git a/main/nvs_keys.h b/main/nvs_keys.h
-index cfe13d6..2e84a46 100644
+index cfe13d6..f699bec 100644
 --- a/main/nvs_keys.h
 +++ b/main/nvs_keys.h
-@@ -16,0 +17 @@
+@@ -16,0 +17,2 @@
 +#define NVS_KEY_SEARCH_KEY   "search_key"
++#define NVS_KEY_MAPS_API_KEY "maps_api_key"
 diff --git a/main/telegram.c b/main/telegram.c
 index 38e7d46..dd29ca3 100644
 --- a/main/telegram.c
@@ -146,15 +154,16 @@ index 85b6ae1..178268d 100644
 +esp_err_t telegram_send_typing(int64_t chat_id);
 +
 diff --git a/main/tools_handlers.h b/main/tools_handlers.h
-index 46e9810..5e20e49 100644
+index 46e9810..5783741 100644
 --- a/main/tools_handlers.h
 +++ b/main/tools_handlers.h
-@@ -24,0 +25,6 @@ bool tools_dht_read_handler(const cJSON *input, char *result, size_t result_len)
+@@ -24,0 +25,7 @@ bool tools_dht_read_handler(const cJSON *input, char *result, size_t result_len)
 +bool tools_timecast_message_handler(const cJSON *input, char *result, size_t result_len);
 +bool tools_timecast_read_handler(const cJSON *input, char *result, size_t result_len);
 +bool tools_ota_update_handler(const cJSON *input, char *result, size_t result_len);
 +bool tools_web_search_handler(const cJSON *input, char *result, size_t result_len);
 +bool tools_weather_handler(const cJSON *input, char *result, size_t result_len);
++bool tools_traffic_route_handler(const cJSON *input, char *result, size_t result_len);
 +
 diff --git a/main/tools_lookup.c b/main/tools_lookup.c
 new file mode 100644
@@ -882,6 +891,264 @@ index 0000000..12d5a47
 +        }
 +    } else {
 +        timecast_append(result, result_len, &used, "No active timer.");
++    }
++    cJSON_Delete(root);
++    return true;
++}
+diff --git a/main/tools_traffic.c b/main/tools_traffic.c
+new file mode 100644
+index 0000000..cf5a3a0
+--- /dev/null
++++ b/main/tools_traffic.c
+@@ -0,0 +1,252 @@
++#include "tools_handlers.h"
++#include "config.h"
++#include "http_gate.h"
++#include "memory.h"
++#include "nvs_keys.h"
++#include "esp_crt_bundle.h"
++#include "esp_http_client.h"
++#include "cJSON.h"
++#include <math.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#define TRAFFIC_API_URL "https://routes.googleapis.com/directions/v2:computeRoutes"
++#define TRAFFIC_API_KEY_SIZE 512
++#define TRAFFIC_PLACE_MAX 80
++#define TRAFFIC_RESPONSE_SIZE 1024
++#define TRAFFIC_TIMEOUT_MS 15000
++
++typedef struct {
++    char body[TRAFFIC_RESPONSE_SIZE];
++    size_t length;
++    bool truncated;
++} traffic_response_t;
++
++static esp_err_t traffic_event_handler(esp_http_client_event_t *event)
++{
++    traffic_response_t *response = event->user_data;
++    if (event->event_id != HTTP_EVENT_ON_DATA || !response || event->data_len <= 0) {
++        return ESP_OK;
++    }
++
++    size_t available = sizeof(response->body) - response->length - 1;
++    size_t length = (size_t)event->data_len;
++    if (length > available) {
++        response->truncated = true;
++        length = available;
++    }
++    memcpy(response->body + response->length, event->data, length);
++    response->length += length;
++    response->body[response->length] = '\0';
++    return ESP_OK;
++}
++
++static bool traffic_encode_place(const char *place, char *encoded, size_t encoded_size)
++{
++    static const char hex[] = "0123456789ABCDEF";
++    size_t used = 0;
++    for (const unsigned char *p = (const unsigned char *)place; *p; p++) {
++        bool unreserved = (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
++                          (*p >= '0' && *p <= '9') || *p == '-' || *p == '_' ||
++                          *p == '.' || *p == '~';
++        size_t needed = unreserved ? 1 : 3;
++        if (used + needed >= encoded_size) {
++            return false;
++        }
++        if (unreserved) {
++            encoded[used++] = (char)*p;
++        } else {
++            encoded[used++] = '%';
++            encoded[used++] = hex[*p >> 4];
++            encoded[used++] = hex[*p & 0x0F];
++        }
++    }
++    encoded[used] = '\0';
++    return used > 0;
++}
++
++static bool traffic_build_maps_url(const char *origin, const char *destination,
++                                   char *url, size_t url_size)
++{
++    char encoded_origin[TRAFFIC_PLACE_MAX * 3 + 1];
++    char encoded_destination[TRAFFIC_PLACE_MAX * 3 + 1];
++    if (!traffic_encode_place(origin, encoded_origin, sizeof(encoded_origin)) ||
++        !traffic_encode_place(destination, encoded_destination, sizeof(encoded_destination))) {
++        return false;
++    }
++    int written = snprintf(url, url_size,
++                           "https://www.google.com/maps/dir/?api=1&origin=%s"
++                           "&destination=%s&travelmode=driving",
++                           encoded_origin, encoded_destination);
++    return written > 0 && (size_t)written < url_size;
++}
++
++static bool traffic_parse_duration(const cJSON *value, double *seconds)
++{
++    if (!cJSON_IsString(value) || !value->valuestring) {
++        return false;
++    }
++    char *end = NULL;
++    double parsed = strtod(value->valuestring, &end);
++    if (end == value->valuestring || !end || end[0] != 's' || end[1] != '\0' ||
++        !isfinite(parsed) || parsed < 0 || parsed > 604800.0) {
++        return false;
++    }
++    *seconds = parsed;
++    return true;
++}
++
++static bool traffic_create_request(const char *origin, const char *destination,
++                                   char **body)
++{
++    cJSON *request = cJSON_CreateObject();
++    cJSON *origin_object = cJSON_CreateObject();
++    cJSON *destination_object = cJSON_CreateObject();
++    if (!request || !origin_object || !destination_object ||
++        !cJSON_AddStringToObject(origin_object, "address", origin) ||
++        !cJSON_AddStringToObject(destination_object, "address", destination) ||
++        !cJSON_AddItemToObject(request, "origin", origin_object)) {
++        cJSON_Delete(request);
++        cJSON_Delete(origin_object);
++        cJSON_Delete(destination_object);
++        return false;
++    }
++    origin_object = NULL;
++    if (!cJSON_AddItemToObject(request, "destination", destination_object)) {
++        cJSON_Delete(request);
++        cJSON_Delete(destination_object);
++        return false;
++    }
++    destination_object = NULL;
++
++    if (!cJSON_AddStringToObject(request, "travelMode", "DRIVE") ||
++        !cJSON_AddStringToObject(request, "routingPreference", "TRAFFIC_AWARE") ||
++        !cJSON_AddBoolToObject(request, "computeAlternativeRoutes", false) ||
++        !cJSON_AddStringToObject(request, "languageCode", "en-US") ||
++        !cJSON_AddStringToObject(request, "units", "METRIC")) {
++        cJSON_Delete(request);
++        return false;
++    }
++
++    *body = cJSON_PrintUnformatted(request);
++    cJSON_Delete(request);
++    return *body != NULL;
++}
++
++bool tools_traffic_route_handler(const cJSON *input, char *result, size_t result_len)
++{
++    const cJSON *origin_json = cJSON_GetObjectItem(input, "origin");
++    const cJSON *destination_json = cJSON_GetObjectItem(input, "destination");
++    if (!cJSON_IsString(origin_json) || !origin_json->valuestring ||
++        !cJSON_IsString(destination_json) || !destination_json->valuestring ||
++        origin_json->valuestring[0] == '\0' || destination_json->valuestring[0] == '\0' ||
++        strlen(origin_json->valuestring) > TRAFFIC_PLACE_MAX ||
++        strlen(destination_json->valuestring) > TRAFFIC_PLACE_MAX) {
++        snprintf(result, result_len,
++                 "Error: provide origin and destination (each max %d characters)",
++                 TRAFFIC_PLACE_MAX);
++        return false;
++    }
++
++    char maps_url[TRAFFIC_PLACE_MAX * 6 + 96];
++    if (!traffic_build_maps_url(origin_json->valuestring, destination_json->valuestring,
++                                maps_url, sizeof(maps_url))) {
++        snprintf(result, result_len, "Error: could not build Google Maps directions link");
++        return false;
++    }
++
++    char api_key[TRAFFIC_API_KEY_SIZE] = {0};
++    if (!memory_get(NVS_KEY_MAPS_API_KEY, api_key, sizeof(api_key)) || api_key[0] == '\0') {
++        snprintf(result, result_len,
++                 "A Google Routes API key is needed for an ETA in chat. Check live traffic in Google Maps: %s",
++                 maps_url);
++        return true;
++    }
++
++    char *request_body = NULL;
++    if (!traffic_create_request(origin_json->valuestring, destination_json->valuestring,
++                                &request_body)) {
++        memset(api_key, 0, sizeof(api_key));
++        snprintf(result, result_len, "Error: could not create traffic request");
++        return false;
++    }
++
++    if (!http_gate_acquire("traffic_route", pdMS_TO_TICKS(TRAFFIC_TIMEOUT_MS + 1000))) {
++        free(request_body);
++        memset(api_key, 0, sizeof(api_key));
++        snprintf(result, result_len, "Error: another network request is active");
++        return false;
++    }
++
++    traffic_response_t response = {0};
++    esp_http_client_config_t config = {
++        .url = TRAFFIC_API_URL,
++        .event_handler = traffic_event_handler,
++        .user_data = &response,
++        .timeout_ms = TRAFFIC_TIMEOUT_MS,
++        .crt_bundle_attach = esp_crt_bundle_attach,
++    };
++    esp_http_client_handle_t client = esp_http_client_init(&config);
++    if (!client) {
++        http_gate_release();
++        free(request_body);
++        memset(api_key, 0, sizeof(api_key));
++        snprintf(result, result_len, "Error: traffic HTTP client initialization failed");
++        return false;
++    }
++
++    esp_http_client_set_method(client, HTTP_METHOD_POST);
++    esp_http_client_set_header(client, "Content-Type", "application/json");
++    esp_http_client_set_header(client, "X-Goog-Api-Key", api_key);
++    esp_http_client_set_header(client, "X-Goog-FieldMask",
++                               "routes.duration,routes.staticDuration,routes.distanceMeters");
++    esp_http_client_set_post_field(client, request_body, (int)strlen(request_body));
++    esp_err_t err = esp_http_client_perform(client);
++    int status = esp_http_client_get_status_code(client);
++    esp_http_client_cleanup(client);
++    http_gate_release();
++    free(request_body);
++    memset(api_key, 0, sizeof(api_key));
++
++    if (err != ESP_OK || status != 200 || response.truncated) {
++        snprintf(result, result_len, "Error: Google Routes request failed (%s, HTTP %d%s)",
++                 esp_err_to_name(err), status,
++                 response.truncated ? ", response too large" : "");
++        return false;
++    }
++
++    cJSON *root = cJSON_Parse(response.body);
++    const cJSON *routes = root ? cJSON_GetObjectItem(root, "routes") : NULL;
++    const cJSON *route = cJSON_IsArray(routes) ? cJSON_GetArrayItem(routes, 0) : NULL;
++    const cJSON *duration_json = route ? cJSON_GetObjectItem(route, "duration") : NULL;
++    const cJSON *static_duration_json = route ? cJSON_GetObjectItem(route, "staticDuration") : NULL;
++    const cJSON *distance_json = route ? cJSON_GetObjectItem(route, "distanceMeters") : NULL;
++    double duration_seconds = 0;
++    double static_seconds = 0;
++    bool has_static_duration = traffic_parse_duration(static_duration_json, &static_seconds);
++    if (!traffic_parse_duration(duration_json, &duration_seconds) ||
++        !cJSON_IsNumber(distance_json) || !isfinite(distance_json->valuedouble) ||
++        distance_json->valuedouble < 0) {
++        cJSON_Delete(root);
++        snprintf(result, result_len, "Error: Google Routes returned no valid driving route");
++        return false;
++    }
++
++    long long traffic_minutes = (long long)ceil(duration_seconds / 60.0);
++    double distance_km = distance_json->valuedouble / 1000.0;
++    if (has_static_duration) {
++        long long baseline_minutes = (long long)ceil(static_seconds / 60.0);
++        snprintf(result, result_len,
++                 "Traffic-aware drive from %s to %s: about %lld min now (%lld min without traffic), %.1f km. Open in Google Maps: %s",
++                 origin_json->valuestring, destination_json->valuestring,
++                 traffic_minutes, baseline_minutes, distance_km, maps_url);
++    } else {
++        snprintf(result, result_len,
++                 "Traffic-aware drive from %s to %s: about %lld min, %.1f km. Open in Google Maps: %s",
++                 origin_json->valuestring, destination_json->valuestring,
++                 traffic_minutes, distance_km, maps_url);
 +    }
 +    cJSON_Delete(root);
 +    return true;

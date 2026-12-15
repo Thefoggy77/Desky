@@ -8,7 +8,7 @@ Chat with an AI through Telegram and push messages straight onto your ESPTimeCas
 
 <img src="assets/desky-clock-assistant.jpeg" alt="Illustration of Desky, a smiling clock assistant" width="320" />
 
-![Version](https://img.shields.io/badge/version-1.3-blue)
+![Version](https://img.shields.io/badge/version-1.4-blue)
 ![Chip](https://img.shields.io/badge/chip-ESP32--C3-informational)
 ![Flash](https://img.shields.io/badge/flash-%E2%89%A5%204%20MB-lightgrey)
 ![Based on](https://img.shields.io/badge/based%20on-zclaw-orange)
@@ -25,7 +25,7 @@ Chat with an AI through Telegram and push messages straight onto your ESPTimeCas
 
 ## ✨ Overview
 
-Desky v1.3 is a source update based on [zclaw 2.13.0](https://github.com/tnm/zclaw). It adds keyless current weather lookup alongside current web search, scheduled clock briefings, alarm-state reads, Telegram typing feedback, and a restricted HTTPS OTA updater. Typing feedback is best-effort with a short timeout so a Telegram hiccup does not hold up the reply.
+Desky v1.4 is a source update based on [zclaw 2.13.0](https://github.com/tnm/zclaw). It adds traffic-aware Google Routes driving estimates alongside keyless current weather, web search, scheduled clock briefings, alarm-state reads, Telegram typing feedback, and a restricted HTTPS OTA updater.
 
 ## 📋 Requirements
 
@@ -34,6 +34,7 @@ Desky v1.3 is a source update based on [zclaw 2.13.0](https://github.com/tnm/zcl
 | **Board** | An ESP32 with enough flash for this image. Version 1.0 is built for the **ESP32-C3**. The flash map runs to 3 MB, so use a module with **at least 4 MB** of flash. |
 | **AI API key** | From [OpenRouter](https://openrouter.ai) or another AI provider. Setup accepts `openrouter`, `openai`, or `anthropic`. |
 | **Search API key** | Required for current web results and news briefings; weather uses Open-Meteo and does not need this key. |
+| **Traffic ETA (optional)** | A Google Routes API key with Routes API enabled and billing configured. Calls may be billable; without a key, the bot returns a Google Maps directions link. |
 | **Telegram** | A bot token from [@BotFather](https://t.me/BotFather) and your chat ID from [@userinfobot](https://t.me/userinfobot). |
 | **Network** | A 2.4 GHz Wi-Fi network. |
 
@@ -43,11 +44,11 @@ Desky v1.3 is a source update based on [zclaw 2.13.0](https://github.com/tnm/zcl
 | --- | --- |
 | `zclaw-timecast-c3.bin` | Existing prebuilt full-flash image (version 1.0); it does not contain the v1.3 features |
 | `esptimecast.patch` | Source patch against zclaw 2.13.0 for the v1.3 firmware features |
-| `setup_zclaw.py` | Writes Wi-Fi, AI, Telegram, search, clock-host and timezone settings |
+| `setup_zclaw.py` | Writes Wi-Fi, AI, Telegram, search, Maps API, clock-host and timezone settings |
 | `settings_backup.py` | Reads or restores the complete 16-KiB NVS settings partition |
 
 > [!WARNING]
-> The checked-in binary is still v1.0. Do not treat it as a v1.3 build. Use the separately built v1.3 files in the Desktop `desky\\1.3` folder.
+> The checked-in binary is still v1.0. Do not treat it as a v1.4 build. Use the separately built v1.4 files in the Desktop `desky\\1.4` folder.
 
 ## 🚀 Quick start
 
@@ -72,7 +73,7 @@ python -m esptool --chip esp32c3 --port COM5 write-flash 0x0 zclaw-timecast-c3.b
 > On Linux or macOS, use the serial device instead of `COM5`, for example `/dev/ttyACM0` or `/dev/cu.usbmodem...`.
 
 > [!WARNING]
-> Flashing this full image overwrites the settings partition. Back it up first if you need to retain existing settings, schedules and memories. The checked-in image is v1.0, not v1.3.
+> Flashing this full image overwrites the settings partition. Back it up first if you need to retain existing settings, schedules and memories. The checked-in image is v1.0, not v1.4.
 
 ### 2. Configure Wi-Fi, AI, and Telegram
 
@@ -92,8 +93,9 @@ The script asks for:
 5. Telegram bot token
 6. Your Telegram chat ID
 7. LangSearch API key (optional; hidden)
-8. Clock IP or hostname (optional)
-9. POSIX timezone (default `WAT-1`, Lagos)
+8. Google Routes API key (optional; hidden)
+9. Clock IP or hostname (optional)
+10. POSIX timezone (default `WAT-1`, Lagos)
 
 The script asks for confirmation because it replaces the full NVS partition, including schedules and memories. When it finishes, **unplug the board and plug it back in**.
 
@@ -155,6 +157,16 @@ Ask for conditions in a named place, for example:
 
 The `weather` tool resolves the place with Open-Meteo geocoding and fetches current temperature, feels-like temperature, humidity, wind, precipitation, and conditions over HTTPS. It does not need a weather API key or the LangSearch key. Specify a city or location when asked; weather is not based on the board's physical location.
 
+### Traffic-aware driving time
+
+Ask a route question with both places, for example:
+
+> How long will it take to drive from Ikeja to Victoria Island right now?
+
+With a Google Routes API key, `traffic_route` requests a `TRAFFIC_AWARE` driving route and reports its estimated duration, the no-traffic baseline when available, and distance. It also includes a Google Maps directions link. Without a key, it returns the Maps link so the user can see live traffic and ETA in the Maps app instead of inventing an estimate.
+
+Create a key in [Google Cloud Console](https://console.cloud.google.com/), enable the Routes API, and configure billing. Calls may be billable. Restrict the key to the Routes API and set a usage quota. Enter it as the optional Google Routes API key when running `setup_zclaw.py`; the key is stored in the device's NVS settings and is not sent to Telegram.
+
 ### Daily news briefing
 
 After configuring a LangSearch key and timezone, ask the bot:
@@ -171,10 +183,10 @@ From Telegram, ask to **update to the latest Desky release** or **install/roll b
 
 ## 🔧 Build from source
 
-Apply `esptimecast.patch` to an exact [zclaw 2.13.0](https://github.com/tnm/zclaw) checkout with `git apply --unidiff-zero /path/to/esptimecast.patch`, then build for ESP32-C3 with ESP-IDF the way zclaw documents. The v1.3 image builds with ESP-IDF 5.4.5. A full-flash image and an app-only OTA image are separate artifacts; the checked-in full-flash image remains the older v1.0 build.
+Apply `esptimecast.patch` to an exact [zclaw 2.13.0](https://github.com/tnm/zclaw) checkout with `git apply --unidiff-zero /path/to/esptimecast.patch`, then build for ESP32-C3 with ESP-IDF the way zclaw documents. The v1.4 image builds with ESP-IDF 5.4.5. A full-flash image and an app-only OTA image are separate artifacts; the checked-in full-flash image remains the older v1.0 build.
 
-For OTA, attach the app-only `build/zclaw.bin` to each Desky GitHub release using the exact asset name `zclaw-timecast-c3-ota.bin` (for example, tag `v1.3`). A requested version such as `1.2` maps to release tag `v1.2`; `latest` resolves the latest release tag and rejects older or equal versions. Do not upload or use a merged full-flash image for OTA.
+For OTA, attach the app-only `build/zclaw.bin` to each Desky GitHub release using the exact asset name `zclaw-timecast-c3-ota.bin` (for example, tag `v1.4`). A requested version such as `1.2` maps to release tag `v1.2`; `latest` resolves the latest release tag and rejects older or equal versions. Do not upload or use a merged full-flash image for OTA.
 
 ## 🙏 Credit
 
-Desky is based on [zclaw](https://github.com/tnm/zclaw) by tnm. The Desky clock, search, weather and OTA additions are in `esptimecast.patch`. Weather data is provided by [Open-Meteo](https://open-meteo.com/).
+Desky is based on [zclaw](https://github.com/tnm/zclaw) by tnm. The Desky clock, search, weather, traffic and OTA additions are in `esptimecast.patch`. Weather data is provided by [Open-Meteo](https://open-meteo.com/); traffic-aware route estimates use [Google Maps Platform Routes API](https://developers.google.com/maps/documentation/routes).

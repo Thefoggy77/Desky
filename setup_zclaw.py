@@ -22,6 +22,7 @@ cfg = {
     "tg_token": getpass("Telegram bot token from @BotFather: ").strip(),
     "tg_chat_id": input("Your Telegram chat ID (from @userinfobot): ").strip(),
     "search_key": getpass("LangSearch API key (Enter to skip): ").strip(),
+    "maps_api_key": getpass("Google Routes API key (Enter to skip): ").strip(),
     "u_clock_ip": input("Clock IP address, e.g. 192.168.1.50 (Enter to skip): ").strip(),
 }
 cfg["timezone"] = input("Timezone, POSIX style (Enter for WAT-1 = Lagos): ").strip() or "WAT-1"
